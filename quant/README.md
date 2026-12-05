@@ -1,6 +1,6 @@
 # Checkpoints
 
-CPU only. Set `QWEN4_WORK` to a directory with about 400 GB free; the BF16 model alone is 114 GB.
+The finished checkpoints are on Hugging Face (see the top-level README); this is how they were made. CPU only. Set `QWEN4_WORK` to a directory with about 400 GB free; the BF16 model alone is 114 GB.
 
 | Step | What it does |
 |---|---|

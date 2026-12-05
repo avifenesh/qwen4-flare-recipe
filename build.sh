@@ -15,8 +15,8 @@ checkout "$RECIPES_REPO" "$ENGINE/hyperflare-recipes" "$RECIPES_REV"
 
 cd "$ENGINE/hyperflare-recipes"
 nice -n 10 uv sync --extra test
-# The recipes lockfile pins an older engine and FlashInfer. Replace both with the revisions this recipe was measured on:
-# the engine from the checkout above, FlashInfer at the first revision with the Qwen4 2:1 GDN head ratio.
+# The recipes lockfile can pin an older engine and FlashInfer. Replace both with the revisions this recipe was
+# measured on: the engine from the checkout above, and the FlashInfer revision that engine pins.
 nice -n 10 uv pip install --python .venv/bin/python --no-deps \
     -e "$ENGINE/hyperflare-inference" "flashinfer-python @ git+$FLASHINFER_REPO@$FLASHINFER_REV"
 # The engine's native Python module, built from the same checkout.

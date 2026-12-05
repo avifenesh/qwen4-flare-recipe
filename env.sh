@@ -2,12 +2,13 @@
 # Override QWEN4_FLARE_HOME (and anything else) in local.env next to this file; local.env is not tracked.
 
 ENGINE_REPO=https://github.com/NVIDIA/hyperflare-inference.git
-ENGINE_REV=9ae01a6dd889a50b21f1b6aea0c6ae30398eae05
-# Fork branch qwen4-w4a16-bf16-dense: upstream a4f44d5 plus the two changes in CHANGES.md.
+ENGINE_REV=50eb71a94e685c43d179e6f3bfbeab7c668edf0d
+# Fork branch qwen4-bf16-dense-main: upstream main 0c1b258 plus one commit, BF16 dense projections for Qwen4
+# (CHANGES.md). The speed variant needs no fork: set RECIPES_REPO to upstream and RECIPES_REV to 0c1b258 for it.
 RECIPES_REPO=https://github.com/avifenesh/hyperflare-recipes.git
-RECIPES_REV=3a7e4ce18d7309b9304580469e4c426cd05c6222
+RECIPES_REV=2ace70dece6f5e6dfc9673fc10eb2a6a05fa4c98
 FLASHINFER_REPO=https://github.com/local-inference-lab/flashinfer.git
-FLASHINFER_REV=6aff33c4a6500a10c32916f3c2e6987e708cec92
+FLASHINFER_REV=3c5c7b14886a7b8904e2963f7d678dbf3a4a755e
 
 RECIPE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [ -f "$RECIPE_DIR/local.env" ]; then . "$RECIPE_DIR/local.env"; fi
