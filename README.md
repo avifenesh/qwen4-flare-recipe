@@ -138,6 +138,7 @@ The export signs the core with a development key that it creates next to `config
 ## Limits
 
 - One commit is not upstream: BF16 dense projections for Qwen4, which `quality` needs ([hyperflare-recipes#176](https://github.com/local-inference-lab/hyperflare-recipes/pull/176); #165 and #167 by others include the same acceptance). When any of them merges, point `RECIPES_REPO` and `RECIPES_REV` in `env.sh` at upstream. `speed` already runs on upstream main.
+- Flare reuses packed expert weights across exports when the layer shapes match, without comparing the bytes. A re-quantized checkpoint exported into the same extents directory would be served with the earlier experts. `export.sh` avoids this by naming the extents directory after a hash of the checkpoint's expert tensors (`extents_key.py`). If you call `ignition export` yourself, give each expert set an empty `--offload-extents-dir`.
 - DFlash2 drafting is not used. The MTP head drafts.
 - Numbers are from one laptop at one power profile. The adapter on this machine dips under load; cells measured during a dip were retaken.
 - The speed columns for `quality` and `speed` come from one server start each.
