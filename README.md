@@ -1,0 +1,115 @@
+# Qwen4-35B-A3B on a 24 GB laptop GPU with Flare
+
+Qwen4-35B-A3B served on one RTX 5090 Laptop GPU (24 GB) with 60 GB of system memory: 4 sessions, a KV cache of 147,456 to 167,936 tokens, our own NVFP4 quantization of the routed experts. The engine is NVIDIA's Flare ([hyperflare-inference](https://github.com/NVIDIA/hyperflare-inference) with [hyperflare-recipes](https://github.com/local-inference-lab/hyperflare-recipes)) and its tiered MoE offload: part of the experts live on the GPU, the rest in pinned host memory and on disk.
+
+Everything here was measured on that one laptop.
+
+It holds:
+
+- [`build.sh`](build.sh), [`export.sh`](export.sh), [`serve.sh`](serve.sh): build the engine at pinned revisions, export a core, serve it. [`env.sh`](env.sh) has the pins and paths.
+- [`quant/`](quant/): how the checkpoints were made from the BF16 model.
+- [`harness/`](harness/) and [`bench.sh`](bench.sh): the speed probe and the fidelity panel behind every number below.
+- [CHANGES.md](CHANGES.md): what differs from upstream, why, and what each change measured.
+- [NEGATIVE.md](NEGATIVE.md): what we measured and did not keep, with the numbers.
+
+## Base
+
+| | |
+|---|---|
+| Hardware | RTX 5090 Laptop GPU (GB203, 24 GB), 60 GB system memory, NVMe. Balanced power profile, about 94 W on the GPU. |
+| Engine | hyperflare-inference `9ae01a6d`, FlashInfer `6aff33c4` |
+| Recipes | [`avifenesh/hyperflare-recipes`](https://github.com/avifenesh/hyperflare-recipes/tree/qwen4-w4a16-bf16-dense) branch `qwen4-w4a16-bf16-dense` (`3a7e4ce1`): upstream `a4f44d5` plus two changes (CHANGES.md) |
+| Model | [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B): 40 layers, 256 routed experts per layer (8 active), a 20.5B-value n-gram embedding table, an MTP head |
+| Weights | routed experts NVFP4 (ours, see quant/), 16-bit expert activations, n-gram table NVFP4, MTP head as the drafter (5 draft tokens). The checkpoints are not published. |
+| Serving | tiered MoE offload with the direct predictor, 2,048-token prefill chunks, 4 sessions, 17 GiB pinned host pool |
+
+## Two variants
+
+Same experts, same activations. They differ in the dense projections (attention, Gated DeltaNet, shared experts) and the vision tower.
+
+| | `quality` | `speed` |
+|---|---|---|
+| Dense projections | BF16 | MXFP8 |
+| Experts on the GPU | 12 GiB | 14 GiB |
+| KV tokens | 167,936 | 147,456 |
+| GPU memory loaded | 23.7 GiB | 23.7 GiB |
+| KL to BF16, prose / code | 0.049 / 0.042 | 0.059 / 0.082 |
+| Top-1 agreement, prose / code | 92.1% / 96.6% | 91.2% / 95.8% |
+| Decode, 1 session | 94 tok/s | 120 tok/s |
+| Decode, 4 sessions, aggregate | 175 tok/s | 203 tok/s |
+
+Use `quality` for code. MXFP8 dense projections cost little on prose and about twice the divergence on code.
+
+## Results
+
+### Speed
+
+Sampled decoding with the model card's settings, 384 new tokens, 3 repetitions per cell (median), cells with a thermal or adapter event retaken. "Cold" means nothing of the prompt is cached. One server start per column.
+
+| | `quality` | `speed` | Flare upstream (W4A4) | SGLang | llama.cpp |
+|---|---|---|---|---|---|
+| Short prompt, 1 session, tok/s | 94 | 120 | 117 | 83 | 99-102 |
+| Short prompt, 4 sessions, aggregate tok/s | 175 | 203 | 224 | 182 | 196-204 |
+| 30k prompt, 1 session: cold TTFT / decode | 9.8 s / 98 | 8.2 s / 122 | 6.7 s / 117 | 9.1 s / 92 | 10.2-13.9 s / 75-92 |
+| 30k prompt, 4 sessions: cold TTFT / aggregate | 39.1 s / 31 | 33.0 s / 38 | 27.3 s / 45 | 23.6 s / 35 | - |
+| 120k prompt: cold TTFT / decode | 40.9 s / 97 | 34.2 s / 118 | 28.4 s / 115 | 37.2 s / 93 | 44-63 s / 41-64 |
+| Later turn of a conversation, TTFT | 0.64 / 0.52 s | 0.63 / 0.53 s | 0.57 / 0.45 s | 0.33 / 0.26 s | 0.8-1.4 s |
+
+"Flare upstream" is the same build serving the W4A4 checkpoint, which is what tiered offload accepts without our change. SGLang ran the same experts as W4A16 with MXFP8 dense, 176 of 256 experts per layer on the GPU, and one unmerged upstream fix (NEGATIVE.md). llama.cpp ran the GGUF the experts come from, everything on the GPU. vLLM did not fit at 128k.
+
+### Distance from the BF16 model
+
+KL(BF16 || served) of the next-token distribution at 1,116 fixed positions (744 from wikitext-2 test, 372 from C++ source), after 2,112 to 4,095 tokens of context. Six server starts per row, mean and standard error over starts. Flare returns the top 1,024 tokens, so its KL is a lower bound (the rest is one tail bucket).
+
+| Flare configuration | prose KL | code KL | prose top-1 |
+|---|---|---|---|
+| W4A4 experts, MXFP8 dense (upstream) | 0.0835 +- 0.0020 | 0.0917 +- 0.0080 | 89.2% |
+| W4A16 experts, MXFP8 dense (`speed`) | 0.0587 +- 0.0009 | 0.0818 +- 0.0047 | 91.2% |
+| W4A4 experts, BF16 dense | 0.0759 +- 0.0007 | 0.0598 +- 0.0022 | 89.3% |
+| W4A16 experts, BF16 dense (`quality`) | 0.0494 +- 0.0009 | 0.0421 +- 0.0020 | 92.1% |
+
+Against SGLang with the same formats, on the 192 prose positions both engines scored: `speed` minus SGLang = -0.005 +- 0.004, `quality` minus SGLang = -0.001 +- 0.003. The engines agree once the formats agree.
+
+### Check of this recipe
+
+The engine was built, both cores exported and both variants measured again from the scripts in this repository, in a new location, one server start each (`bench.sh` with the 1,116-position panel and the full probe; no cell needed a retake):
+
+| | `quality` | `speed` |
+|---|---|---|
+| Prose KL / top-1 | 0.0446 / 92.5% | 0.0572 / 91.8% |
+| Code KL / top-1 | 0.0360 / 97.0% | 0.1034 / 94.4% |
+| Short prompt, 1 session / 4 sessions aggregate | 93 / 176 tok/s | 121 / 206 tok/s |
+| 30k prompt, cold TTFT / decode | 9.8 s / 95 | 8.2 s / 122 |
+| 120k prompt, cold TTFT / decode | 40.9 s / 94 | 34.1 s / 118 |
+| Later turn TTFT | 0.66 / 0.50 s | 0.59 / 0.46 s |
+| Export time | 23 min | 15 min (kernel cache warm) |
+
+Code KL has a heavy tail (median 0.0002 to 0.0004), so a single start moves more there than on prose.
+
+One start is not a measurement here. The model amplifies tiny numeric differences: the same uncached prompt gives different log-probabilities within one server, and means over 288 positions move by about 0.01 between starts. Compare configurations with several starts and paired positions.
+
+## Reproduce
+
+Needs git, uv, a Rust toolchain, the CUDA toolkit, about 60 GB of disk for the engine state and 35 GB per checkpoint.
+
+```bash
+# 1. Checkpoints: quant/README.md (CPU only, needs the 114 GB BF16 model and about 400 GB of work space)
+# 2. Engine. QWEN4_FLARE_HOME is where everything lives (default ~/.local/share/qwen4-flare); set it in local.env.
+./build.sh
+# 3. Put or link the two checkpoint directories under $QWEN4_FLARE_HOME, then export (20 to 60 minutes each)
+./export.sh quality
+./export.sh speed
+# 4. Serve on 127.0.0.1:30000, OpenAI and Anthropic APIs, model name qwen4
+./serve.sh quality
+# 5. Measure
+./bench.sh quality my-label
+```
+
+The export signs the core with a development key that it creates next to `config.toml`; `serve.sh` approves exactly that key.
+
+## Limits
+
+- The two recipe changes are not upstream. Open upstream pull requests by others cover the same ground: [hyperflare-recipes#169](https://github.com/local-inference-lab/hyperflare-recipes/pull/169) (W4A16 under tiered offload) and [#165](https://github.com/local-inference-lab/hyperflare-recipes/pull/165), [#167](https://github.com/local-inference-lab/hyperflare-recipes/pull/167) (BF16 dense for Qwen4). When they merge, this recipe should move to upstream revisions.
+- DFlash2 drafting is not used. The MTP head drafts.
+- Numbers are from one laptop at one power profile. The adapter on this machine dips under load; cells measured during a dip were retaken.
+- The speed columns for `quality` and `speed` come from one server start each.
