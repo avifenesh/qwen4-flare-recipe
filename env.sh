@@ -2,11 +2,11 @@
 # Override QWEN4_FLARE_HOME (and anything else) in local.env next to this file; local.env is not tracked.
 
 ENGINE_REPO=https://github.com/NVIDIA/hyperflare-inference.git
-ENGINE_REV=50eb71a94e685c43d179e6f3bfbeab7c668edf0d
-# Fork branch qwen4-bf16-dense-main: upstream main 0c1b258 plus one commit, BF16 dense projections for Qwen4
-# (CHANGES.md). The speed variant needs no fork: set RECIPES_REPO to upstream and RECIPES_REV to 0c1b258 for it.
-RECIPES_REPO=https://github.com/avifenesh/hyperflare-recipes.git
-RECIPES_REV=2ace70dece6f5e6dfc9673fc10eb2a6a05fa4c98
+ENGINE_REV=6de4d169b276c0aa39527f7fd2f6d160fd2ef82f
+# Upstream main. Both variants run on it unchanged since hyperflare-recipes#169 (tiered W4A16 experts) and #167
+# (BF16 dense projections for Qwen4) merged (CHANGES.md).
+RECIPES_REPO=https://github.com/local-inference-lab/hyperflare-recipes.git
+RECIPES_REV=31b3156cde4d95d0196d4283d7cea275a97fc3cc
 FLASHINFER_REPO=https://github.com/local-inference-lab/flashinfer.git
 FLASHINFER_REV=3c5c7b14886a7b8904e2963f7d678dbf3a4a755e
 

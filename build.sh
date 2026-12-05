@@ -7,6 +7,7 @@ mkdir -p "$ENGINE" "$STATE"
 
 checkout() {   # URL DIR REV
     [ -d "$2/.git" ] || git clone -q "$1" "$2"
+    git -C "$2" remote set-url origin "$1"   # an existing checkout may come from an earlier pin's repository
     git -C "$2" cat-file -e "$3^{commit}" 2> /dev/null || git -C "$2" fetch -q origin
     git -C "$2" checkout -q --detach "$3"
 }

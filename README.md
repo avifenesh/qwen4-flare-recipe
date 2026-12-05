@@ -39,11 +39,11 @@ This repository holds:
 | | |
 |---|---|
 | Hardware | RTX 5090 Laptop GPU (GB203, 24 GB), 60 GB system memory, NVMe. Balanced power profile, about 94 W on the GPU. |
-| Engine | hyperflare-inference `50eb71a9` (main on 2026-12-05), FlashInfer `3c5c7b14` (the revision that engine pins) |
-| Recipes | [`avifenesh/hyperflare-recipes`](https://github.com/avifenesh/hyperflare-recipes/tree/qwen4-bf16-dense-main) branch `qwen4-bf16-dense-main` (`2ace70de`): upstream main `0c1b258` plus one commit, sent upstream as [hyperflare-recipes#176](https://github.com/local-inference-lab/hyperflare-recipes/pull/176). The `speed` variant runs on upstream main as it is. |
+| Engine | hyperflare-inference `6de4d169` (main on 2026-12-05), FlashInfer `3c5c7b14` (the revision that engine pins) |
+| Recipes | hyperflare-recipes `31b3156c` (main on 2026-12-05), unmodified. Both variants run on upstream as it is. |
 | Model | [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B): 40 layers, 256 routed experts per layer (8 active), a 20.5B-value n-gram embedding table, an MTP head |
 | Weights | routed experts NVFP4 (ours, see quant/), 16-bit expert activations, n-gram table NVFP4, MTP head as the drafter (5 draft tokens). Published: table above. |
-| Serving | tiered MoE offload with the direct predictor, 2,048-token prefill chunks, 4 sessions, 17 GiB pinned host pool |
+| Serving | tiered MoE offload with the direct predictor, 2,048-token prefill chunks (4,096 is an opt-in, see below), 4 sessions, 17 GiB pinned host pool |
 
 ## Two variants
 
@@ -77,7 +77,7 @@ Sampled decoding with the model card's settings, 384 new tokens, 3 repetitions p
 | 120k prompt: cold TTFT / decode | 40.9 s / 97 | 34.2 s / 118 | 28.4 s / 115 | 37.2 s / 93 | 44-63 s / 41-64 |
 | Later turn of a conversation, TTFT | 0.64 / 0.52 s | 0.63 / 0.53 s | 0.57 / 0.45 s | 0.33 / 0.26 s | 0.8-1.4 s |
 
-"Flare upstream" is the same build serving the W4A4 checkpoint, which is what tiered offload accepts without our change. SGLang ran the same experts as W4A16 with MXFP8 dense, 176 of 256 experts per layer on the GPU, and one unmerged upstream fix (NEGATIVE.md). llama.cpp ran the GGUF the experts come from, everything on the GPU. vLLM did not fit at 128k.
+"Flare upstream" is the same build serving the W4A4 checkpoint, which was all that tiered offload accepted when these columns were measured. SGLang ran the same experts as W4A16 with MXFP8 dense, 176 of 256 experts per layer on the GPU, and one unmerged upstream fix (NEGATIVE.md). llama.cpp ran the GGUF the experts come from, everything on the GPU. vLLM did not fit at 128k.
 
 ### Distance from the BF16 model
 
@@ -92,27 +92,49 @@ KL(BF16 || served) of the next-token distribution at 1,116 fixed positions (744 
 
 Against SGLang with the same formats, on the 192 prose positions both engines scored: `speed` minus SGLang = -0.005 +- 0.004, `quality` minus SGLang = -0.001 +- 0.003. The engines agree once the formats agree.
 
-The tables above were measured at earlier pins (engine `9ae01a6d`, FlashInfer `6aff33c4`, a fork branch with two recipes changes). Upstream has since taken over one of the two changes; the current pins give the same figures (next table).
+The tables above were measured at earlier pins (engine `9ae01a6d`, FlashInfer `6aff33c4`, a fork branch with two recipes changes). Upstream has since merged both changes in its own form (CHANGES.md), and unmodified upstream gives the same figures (next table).
 
 ### Check of this recipe
 
-At the current pins the engine was built, both cores exported and both variants measured from the scripts in this repository, one server start each (`bench.sh` with the 1,116-position panel and the full probe; no cell needed a retake). `speed` was exported and measured on unmodified upstream main:
+At the current pins, which are unmodified upstream, the engine was built, both cores exported and both variants measured from the scripts in this repository, one server start each (`bench.sh` with the 1,116-position panel and the full probe):
 
 | | `quality` | `speed` |
 |---|---|---|
-| Prose KL / top-1 | 0.0476 / 92.1% | 0.0578 / 92.1% |
-| Code KL / top-1 | 0.0395 / 97.3% | 0.0852 / 95.4% |
-| Short prompt, 1 session / 4 sessions aggregate | 93 / 177 tok/s | 118 / 208 tok/s |
-| 30k prompt, cold TTFT / decode | 9.8 s / 95 | 8.1 s / 123 |
-| 120k prompt, cold TTFT / decode | 40.6 s / 96 | 33.9 s / 122 |
-| Later turn TTFT | 0.64 / 0.45 s | 0.53 / 0.49 s |
-| Export time | 27 min | 37 min (cold kernel cache) |
+| Prose KL / top-1 | 0.0520 / 92.1% | 0.0586 / 91.8% |
+| Code KL / top-1 | 0.0409 / 97.3% | 0.0708 / 95.2% |
+| Short prompt, 1 session / 4 sessions aggregate | 94 / 176 tok/s | 119 / 206 tok/s |
+| 30k prompt, cold TTFT / decode | 9.9 s / 94 | 8.1 s / 123 |
+| 30k prompt, 4 sessions, cold TTFT | 41.5 s | 33.7 s |
+| 120k prompt, cold TTFT / decode | 42.6 s / 92 | 34.3 s / 116 |
+| Later turn TTFT | 0.63 / 0.52 s | 0.60 / 0.48 s |
+| Export time (warm kernel cache) | 17 min | 17 min |
 
-The same check at the earlier pins gave 0.0446 / 0.0360 and 93 / 176 tok/s for `quality`, 0.0572 / 0.1034 and 121 / 206 tok/s for `speed`.
+One of the three repetitions of the `speed` 30k four-session cell ran during an adapter dip; the value is the median of the three.
+
+Earlier checks, one start each: on upstream `0c1b258` plus our BF16-dense commit, 0.0476 / 0.0395 and 93 / 177 tok/s for `quality`, 0.0578 / 0.0852 and 118 / 208 tok/s for `speed`; at the first pins, 0.0446 / 0.0360 and 93 / 176 tok/s, 0.0572 / 0.1034 and 121 / 206 tok/s.
 
 Code KL has a heavy tail (median 0.0002 to 0.0004), so a single start moves more there than on prose.
 
 One start is not a measurement here. The model amplifies tiny numeric differences: the same uncached prompt gives different log-probabilities within one server, and means over 288 positions move by about 0.01 between starts. Compare configurations with several starts and paired positions.
+
+### Prefill chunk size: 4,096 as an opt-in
+
+`PREFILL_CHUNK=4096 ./export.sh quality` exports with 4,096-token prefill chunks. Against 2,048 on the same binary, three alternating server starts per setting (medians) and six starts for fidelity:
+
+| `quality` | 2,048 | 4,096 |
+|---|---|---|
+| 30k prompt, 4 sessions: cold TTFT, median session | 39.6 s | 27.9 s |
+| 30k prompt, 4 sessions: cold TTFT, slowest session | 43.0 s | 42.7 s |
+| 30k prompt, 1 session, cold TTFT | 9.9 s | 8.8 s |
+| 120k prompt, cold TTFT | 41.0 s | 36.7 s |
+| Later turn TTFT | 0.71 / 0.55 s | 0.70 / 0.56 s |
+| Short prompt, 1 session / 4 sessions aggregate | 94.5 / 174 tok/s | 91.6 / 171 tok/s |
+| KV tokens | 167,936 | 131,072 |
+| Prose KL / code KL (six starts) | 0.0494 / 0.0421 | 0.0473 / 0.0404 |
+
+The paired difference in KL per position is -0.002 +- 0.002 on prose and -0.002 +- 0.003 on code: no change.
+
+It is not the default for one reason. With the smaller KV pool, the engine at this pin can leave a long prompt waiting forever when it follows sessions whose cached prefixes hold the pool (we saw a 120k prompt wait more than 600 s on an idle server). The fix is open as [hyperflare-inference#757](https://github.com/NVIDIA/hyperflare-inference/pull/757); the 4,096 column was measured on a binary that includes it. Use 4,096 without that fix only if no prompt comes near the pool size.
 
 ## Reproduce
 
@@ -124,7 +146,7 @@ Needs git, uv, a Rust toolchain, the CUDA toolkit, about 60 GB of disk for the e
 # 2. Checkpoints, into the directory names export.sh expects (or make them yourself: quant/README.md)
 hf download Avifenesh/Qwen4-35B-A3B-NVFP4-Flare --local-dir ~/.local/share/qwen4-flare/qwen4-35b-a3b-nvfp4-w4a16-bf16dense
 hf download Avifenesh/Qwen4-35B-A3B-NVFP4-MXFP8-Flare --local-dir ~/.local/share/qwen4-flare/qwen4-35b-a3b-nvfp4-w4a16
-# 3. Export (20 to 40 minutes each, once)
+# 3. Export (20 to 40 minutes each, once; PREFILL_CHUNK=4096 is the opt-in described above)
 ./export.sh quality
 ./export.sh speed
 # 4. Serve on 127.0.0.1:30000, OpenAI and Anthropic APIs, model name qwen4
@@ -137,7 +159,7 @@ The export signs the core with a development key that it creates next to `config
 
 ## Limits
 
-- One commit is not upstream: BF16 dense projections for Qwen4, which `quality` needs ([hyperflare-recipes#176](https://github.com/local-inference-lab/hyperflare-recipes/pull/176); #165 and #167 by others include the same acceptance). When any of them merges, point `RECIPES_REPO` and `RECIPES_REV` in `env.sh` at upstream. `speed` already runs on upstream main.
+- Nothing here needs a fork. Three fixes found on the way are still open upstream and are not required at the defaults: [hyperflare-inference#757](https://github.com/NVIDIA/hyperflare-inference/pull/757) (a long prompt can wait forever behind cached prefixes; matters for `PREFILL_CHUNK=4096`), [flashinfer#172](https://github.com/local-inference-lab/flashinfer/pull/172) (a prefill kernel tiling), and the extents reuse described in the next point.
 - Flare reuses packed expert weights across exports when the layer shapes match, without comparing the bytes. A re-quantized checkpoint exported into the same extents directory would be served with the earlier experts. `export.sh` avoids this by naming the extents directory after a hash of the checkpoint's expert tensors (`extents_key.py`). If you call `ignition export` yourself, give each expert set an empty `--offload-extents-dir`.
 - DFlash2 drafting is not used. The MTP head drafts.
 - Numbers are from one laptop at one power profile. The adapter on this machine dips under load; cells measured during a dip were retaken.

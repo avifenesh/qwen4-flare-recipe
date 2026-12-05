@@ -14,7 +14,7 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 ## 2. 16-bit expert activations under tiered offload
 
-**What.** Flare's tiered MoE offload accepted only W4A4 experts: 4-bit weights and 4-bit activations with calibrated activation scales. The recipes branch lets the tiered packer take FlashInfer's packed W4A16 layout, so the experts keep 4-bit weights and run with BF16 activations in prefill and decode. Extents for W4A16 are addressed by their content, so a second checkpoint with the same shapes cannot be served another checkpoint's weights.
+**What.** Flare's tiered MoE offload accepted only W4A4 experts: 4-bit weights and 4-bit activations with calibrated activation scales. The recipes branch lets the tiered packer take FlashInfer's packed W4A16 layout, so the experts keep 4-bit weights and run with BF16 activations in prefill and decode.
 
 **Why.** 4-bit activations were the largest part of Flare's distance from BF16 on this model.
 
@@ -22,7 +22,7 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Files.** Commit [`ef646e51`](https://github.com/avifenesh/hyperflare-recipes/commit/ef646e51c36e73b63fa857eac84dcb53fa439fcd) on the recipes fork (branch `qwen4-tiered-w4a16`). Designed and implemented by GPT-6.2 Astra (OpenAI Codex), following the project's authorship rule for GPU execution code.
 
-**Upstream.** No longer needed. [hyperflare-recipes#169](https://github.com/local-inference-lab/hyperflare-recipes/pull/169) by the project lead, merged 2026-12-05, makes the tiered packer accept the W4A16 representation. Upstream main at `0c1b258` exports and serves the `speed` checkpoint unchanged: prose KL 0.0578, code KL 0.0852, 118 tok/s at 1 session, 208 aggregate at 4, cold 120k prompt in 33.9 s (one start), the same as with our commit. This recipe now uses upstream's path.
+**Upstream.** No longer needed. [hyperflare-recipes#169](https://github.com/local-inference-lab/hyperflare-recipes/pull/169) by the project lead, merged 2026-12-05, makes the tiered packer accept the W4A16 representation, and this recipe uses upstream's path. One difference matters: our commit addressed W4A16 extents by content; upstream reuses the extents directory when the layer shapes match (see change 6).
 
 ## 3. BF16 dense projections
 
@@ -32,9 +32,9 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Measured.** With W4A4 experts: prose KL 0.0835 to 0.0759 (-0.0076 +- 0.0021), code KL 0.0917 to 0.0598 (-0.0319 +- 0.0083). Together with change 2: prose 0.0494, code 0.0421 (-0.0341 +- 0.0022 and -0.0497 +- 0.0082 against the control); the two effects add. BF16 dense takes 1.8 GiB more, which comes out of the experts kept on the GPU (14 to 12 GiB), and decode is about 20% slower: 94 against 117 tok/s at 1 session.
 
-**Files.** Commit [`2ace70de`](https://github.com/avifenesh/hyperflare-recipes/commit/2ace70dece6f5e6dfc9673fc10eb2a6a05fa4c98) on the recipes fork, branch `qwen4-bf16-dense-main`: the original `efa64609` rebased onto upstream main `0c1b258` without change (same author as change 2). It is the only commit this recipe carries over upstream.
+**Files.** Commit [`2ace70de`](https://github.com/avifenesh/hyperflare-recipes/commit/2ace70dece6f5e6dfc9673fc10eb2a6a05fa4c98) on the recipes fork (same author as change 2). Not used any more.
 
-**Upstream.** Sent as [hyperflare-recipes#176](https://github.com/local-inference-lab/hyperflare-recipes/pull/176). [#165](https://github.com/local-inference-lab/hyperflare-recipes/pull/165) and [#167](https://github.com/local-inference-lab/hyperflare-recipes/pull/167) accept undeclared dense projections for Qwen4 as part of larger changes. On upstream main plus this commit, `quality` measured prose KL 0.0476, code KL 0.0395, 93 tok/s at 1 session, 177 aggregate at 4 (one start).
+**Upstream.** No longer needed. [hyperflare-recipes#167](https://github.com/local-inference-lab/hyperflare-recipes/pull/167), merged 2026-12-05, accepts undeclared BF16 dense projections for Qwen4, and the loader already rejects mixed storage inside a fused group. Our [#176](https://github.com/local-inference-lab/hyperflare-recipes/pull/176) is closed as superseded. Unmodified upstream at `31b3156c` exports and serves `quality`: prose KL 0.0520, code KL 0.0409, 94 tok/s at 1 session, 176 aggregate at 4 (one start).
 
 ## 4. FlashInfer revision
 
@@ -42,6 +42,22 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Upstream.** Our pin change (NVIDIA/hyperflare-inference#731) was superseded: the engine's main branch pins FlashInfer `3c5c7b14`, which includes it, and this recipe now uses the engine's own pin.
 
+## 5. Prefill chunk size 4,096 (opt-in) and the admission fix it needs
+
+**What.** `PREFILL_CHUNK=4096` on `export.sh`. No code change in the recipes; the engine needs [hyperflare-inference#757](https://github.com/NVIDIA/hyperflare-inference/pull/757) to be safe with it. That change retries admission without a cached prefix when the prefix pins more KV storage than it saves and nothing else can free storage. Designed and implemented by GPT-6.2 Astra (OpenAI Codex); we checked that its regression test fails on engine main and passes with the change, and that the engine's release suite passes (2,046 tests).
+
+**Why.** With 2,048-token chunks four sessions with 30k prompts each take about 40 s to the first token. Larger chunks need fewer expert transfers: host-to-device traffic for that cell drops from 265 to 154 GiB.
+
+**Measured.** README, "Prefill chunk size". 30k prompt at 4 sessions, median session: 39.6 to 27.9 s. 120k prompt: 41.0 to 36.7 s. KV tokens 167,936 to 131,072. Fidelity unchanged over six starts.
+
+## 6. Extents directory per expert set
+
+**What.** `export.sh` names the extents directory after a hash of the checkpoint's routed-expert tensors (`extents_key.py`).
+
+**Why.** Upstream reuses packed experts in the extents directory when the layer count and slab sizes match and does not compare the bytes. A re-quantized checkpoint exported into the same directory is served with the earlier experts, with no error. A two-layer test reproduces it on upstream main.
+
+**Upstream.** A fix that addresses extents by content exists on a fork branch ([`c1bb514`](https://github.com/avifenesh/hyperflare-recipes/commit/c1bb514f491af0b1d03821699c38a8fbe1203a67), GPT-6.2 Astra). It is not sent yet: a full-size export and the cost of re-packing on a warm export are still to be measured.
+
 ## Serve settings
 
-`export.sh` and `serve.sh` carry them. The ones that matter: `--tiered-moe-offload --offload-predictor direct`, `--prefill-chunk-size 2048`, `--speculative-method mtp --mtp-draft-tokens 5`, 4 sessions, `--pool-vram-memory` 12G (`quality`) or 14G (`speed`), `--pool-ram-memory 17G`. The n-gram table stays on disk with Flare's default 4 GiB row cache.
+`export.sh` and `serve.sh` carry them. The ones that matter: `--tiered-moe-offload --offload-predictor direct`, `--prefill-chunk-size 2048` (or 4096, change 5), `--speculative-method mtp --mtp-draft-tokens 5`, 4 sessions, `--pool-vram-memory` 12G (`quality`) or 14G (`speed`), `--pool-ram-memory 17G`. The n-gram table stays on disk with Flare's default 4 GiB row cache.
