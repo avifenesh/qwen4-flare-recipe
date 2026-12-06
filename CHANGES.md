@@ -56,8 +56,8 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Why.** Upstream reuses packed experts in the extents directory when the layer count and slab sizes match and does not compare the bytes. A re-quantized checkpoint exported into the same directory is served with the earlier experts, with no error. A two-layer test reproduces it on upstream main.
 
-**Upstream.** A fix that addresses extents by content exists on a fork branch ([`c1bb514`](https://github.com/avifenesh/hyperflare-recipes/commit/c1bb514f491af0b1d03821699c38a8fbe1203a67), GPT-6.2 Astra). It is not sent yet: a full-size export and the cost of re-packing on a warm export are still to be measured.
+**Upstream.** A fix is in work (GPT-6.2 Astra): packed layers are named by their SHA-256 and a repeat export reuses them only after checking the checkpoint's expert bytes. Measured on this card it packs in 137 s on an empty directory and 23 s on a repeat, against 47 s and 4.5 s for the unchecked reuse. It is not sent yet; its checks on current upstream main are running.
 
 ## Serve settings
 
-`export.sh` and `serve.sh` carry them. The ones that matter: `--tiered-moe-offload --offload-predictor direct`, `--prefill-chunk-size 2048` (or 4096, change 5), `--speculative-method mtp --mtp-draft-tokens 5`, 4 sessions, `--pool-vram-memory` 12G (`quality`) or 14G (`speed`), `--pool-ram-memory 17G`. The n-gram table stays on disk with Flare's default 4 GiB row cache.
+`export.sh` and `serve.sh` carry them. The ones that matter: `--tiered-moe-offload --offload-predictor direct`, `--prefill-chunk-size 2048` (or 4096, change 5), `--speculative-method mtp --mtp-draft-tokens 5`, 4 sessions (optionally `--scheduler-checkpoint-extra-work-fraction 0`, README "Follow-up turns"), `--pool-vram-memory` 12G (`quality`) or 14G (`speed`), `--pool-ram-memory 17G`. The n-gram table stays on disk with Flare's default 4 GiB row cache.

@@ -136,6 +136,25 @@ The paired difference in KL per position is -0.002 +- 0.002 on prose and -0.002 
 
 It is not the default for one reason. With the smaller KV pool, the engine at this pin can leave a long prompt waiting forever when it follows sessions whose cached prefixes hold the pool (we saw a 120k prompt wait more than 600 s on an idle server). The fix is open as [hyperflare-inference#757](https://github.com/NVIDIA/hyperflare-inference/pull/757); the 4,096 column was measured on a binary that includes it. Use 4,096 without that fix only if no prompt comes near the pool size.
 
+### Follow-up turns: checkpoint work as an opt-in
+
+`./serve.sh quality --scheduler-checkpoint-extra-work-fraction 0` tells the scheduler to spend nothing on optional prefix checkpoints. On the stock engine and one core, three alternating server starts per setting (medians) and six starts per setting for fidelity:
+
+| `quality` | Default | Fraction 0 |
+|---|---|---|
+| Second turn TTFT, 4 sessions | 0.63 s | 0.35 s |
+| Third turn TTFT, 4 sessions | 0.49 s | 0.27 s |
+| First turn with a shared prefix, 4 sessions | 11.2 s | 10.2 s |
+| 30k prompt, 4 sessions: cold TTFT, median / slowest | 39.3 / 42.0 s | 39.1 / 41.2 s |
+| 120k prompt, cold TTFT | 40.7 s | 40.7 s |
+| Short prompt, 1 session | 93.9 tok/s | 93.3 tok/s |
+| Short prompt, 4 sessions aggregate | 173.7 tok/s | 167.8 tok/s |
+| Prose KL / code KL (six starts) | 0.0483 / 0.0406 | 0.0483 / 0.0400 |
+
+The paired difference in KL per position is 0.000 +- 0.001 on prose and -0.001 +- 0.002 on code: no change. Earlier prompts were still restored from the cache in every follow-up.
+
+It is a trade, so it is not the default: follow-up turns answer sooner, and four short sessions at once lose about 3% of their throughput (lower in all three pairs). The follow-up probe replays the visible answer of the previous turn, not hidden reasoning. Use it for chat-like work with few sessions.
+
 ## Reproduce
 
 Needs git, uv, a Rust toolchain, the CUDA toolkit, about 60 GB of disk for the engine state and 35 GB per checkpoint.
