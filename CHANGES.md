@@ -56,7 +56,13 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Why.** Upstream reuses packed experts in the extents directory when the layer count and slab sizes match and does not compare the bytes. A re-quantized checkpoint exported into the same directory is served with the earlier experts, with no error. A two-layer test reproduces it on upstream main.
 
-**Upstream.** A fix is in work (GPT-6.2 Astra): packed layers are named by their SHA-256 and a repeat export reuses them only after checking the checkpoint's expert bytes. Measured on this card it packs in 137 s on an empty directory and 23 s on a repeat, against 47 s and 4.5 s for the unchecked reuse. It is not sent yet; its checks on current upstream main are running.
+**Upstream.** [hyperflare-recipes#191](https://github.com/local-inference-lab/hyperflare-recipes/pull/191) (GPT-6.2 Astra): packed layers are named by their SHA-256 and a repeat export reuses them only after checking the checkpoint's routed-expert bytes. On this card the packing step takes 58.5 s on an empty directory and 33.8 s on a repeat, against 49.5 s and 5.1 s for the unchecked reuse; the packed experts are byte-identical to stock. We checked that its regression tests fail on upstream main and pass with the change, and that no other CPU test changes.
+
+## 7. Earlier request for the next expert tile (upstream PR, not in the pins)
+
+**What.** [hyperflare-recipes#190](https://github.com/local-inference-lab/hyperflare-recipes/pull/190): during tiered prefill, ask for the following expert tile before computing the staged one, so the copy overlaps the computation. Designed and implemented by GPT-6.2 Astra.
+
+**Measured.** Three alternating server starts per arm on one binary, medians: four 30k prompts 38.4 to 35.7 s to the first token (slowest session 42.2 to 39.1 s), one 120k prompt 40.0 to 37.3 s, later turns and decode unchanged. Six fidelity panels per arm: paired difference -0.0022 +- 0.0009 on prose and -0.0004 +- 0.0020 on code. The recipe stays on unmodified upstream until it merges.
 
 ## Serve settings
 
