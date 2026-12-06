@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Export a Flare core for the RTX 5090 Laptop GPU (24 GB, gb203-tp1) with tiered MoE offload.
-# usage: export.sh [quality|speed] [extra ignition export args...]      env: PREFILL_CHUNK (2048, or 4096: see README)
+# usage: export.sh [quality|speed] [extra ignition export args...]
+# env: PREFILL_CHUNK (2048, or 4096: see README), AUTOTUNE (off or default: kernel search on this GPU; speed searches
+# unless told otherwise, quality does not, see README)
 # Takes 20 to 60 minutes of GPU time; the kernel cache makes a second export faster.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -18,6 +20,6 @@ GPU_WRAP=${GPU_WRAP_EXPORT:-} wrap_cmd "${MEM_CAP:-36G}" env -u PYTORCH_CUDA_ALL
     "$VIRTUAL_ENV/bin/ignition" export "$CHECKPOINT" --config "$STATE/config.toml" --gpus 0 \
     --tiered-moe-offload --offload-predictor direct --offload-extents-dir "$extents" \
     --max-concurrency 4 --prefill-chunk-size "${PREFILL_CHUNK:-2048}" --speculative-method mtp --mtp-draft-tokens 5 \
-    --speculative-token-capacity 128 --image-concurrency 4 --autotune-effort off --compile-workers 1 --verbose "$@"
+    --speculative-token-capacity 128 --image-concurrency 4 --autotune-effort "${AUTOTUNE:-$AUTOTUNE_EFFORT}" --compile-workers 1 --verbose "$@"
 "${WRAPPED[@]}" > "$log" 2>&1 || { tail -n 30 "$log"; exit 1; }
 grep '^Exported cache entry: ' "$log"

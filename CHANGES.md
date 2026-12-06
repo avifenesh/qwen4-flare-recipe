@@ -56,7 +56,7 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Why.** Upstream reuses packed experts in the extents directory when the layer count and slab sizes match and does not compare the bytes. A re-quantized checkpoint exported into the same directory is served with the earlier experts, with no error. A two-layer test reproduces it on upstream main.
 
-**Upstream.** [hyperflare-recipes#191](https://github.com/local-inference-lab/hyperflare-recipes/pull/191) (GPT-6.2 Astra): packed layers are named by their SHA-256 and a repeat export reuses them only after checking the checkpoint's routed-expert bytes. On this card the packing step takes 58.5 s on an empty directory and 33.8 s on a repeat, against 49.5 s and 5.1 s for the unchecked reuse; the packed experts are byte-identical to stock. We checked that its regression tests fail on upstream main and pass with the change, and that no other CPU test changes.
+**Upstream.** [hyperflare-recipes#191](https://github.com/local-inference-lab/hyperflare-recipes/pull/191) (GPT-6.2 Astra): packed layers are named by their SHA-256 and a repeat export reuses them only after checking the checkpoint's routed-expert bytes. On this card the packing step takes 72.0 s on an empty directory and 23.0 s on a repeat, against 52.3 s and 5.4 s for the unchecked reuse; the packed experts are byte-identical to stock. Only Qwen checkpoints get the verified reuse; the other tiered loaders repack on every export. We checked that its regression tests fail on upstream main and pass with the change, and that no other CPU test changes.
 
 ## 7. Earlier request for the next expert tile (upstream PR, not in the pins)
 
@@ -64,6 +64,12 @@ What differs from upstream Flare and from the published Qwen4 NVFP4 checkpoint, 
 
 **Measured.** Three alternating server starts per arm on one binary, medians: four 30k prompts 38.4 to 35.7 s to the first token (slowest session 42.2 to 39.1 s), one 120k prompt 40.0 to 37.3 s, later turns and decode unchanged. Six fidelity panels per arm: paired difference -0.0022 +- 0.0009 on prose and -0.0004 +- 0.0020 on code. The recipe stays on unmodified upstream until it merges.
 
+## 8. Kernel search at export for `speed`
+
+**What.** `export.sh speed` passes `--autotune-effort default`; `quality` keeps `off`. `AUTOTUNE=off|default` overrides either.
+
+**Why.** Measured through this recipe's scripts, three alternating starts per setting: `speed` decodes 120.4 to 125.9 tok/s with one session and 150.1 to 160.1 with two, long prompts unchanged, fidelity unchanged over six starts per setting. On `quality` the same search gives 95.2 to 98.6 and 119.0 to 138.5 tok/s but delays the first token of a 120k prompt from 40.8 to 41.6 s in every pair, so it stays an opt-in there. The export takes about 45 minutes instead of 17. README "Kernel search at export".
+
 ## Serve settings
 
-`export.sh` and `serve.sh` carry them. The ones that matter: `--tiered-moe-offload --offload-predictor direct`, `--prefill-chunk-size 2048` (or 4096, change 5), `--speculative-method mtp --mtp-draft-tokens 5`, 4 sessions (optionally `--scheduler-checkpoint-extra-work-fraction 0`, README "Follow-up turns"), `--pool-vram-memory` 12G (`quality`) or 14G (`speed`), `--pool-ram-memory 17G`. The n-gram table stays on disk with Flare's default 4 GiB row cache.
+`export.sh` and `serve.sh` carry them. The ones that matter: `--tiered-moe-offload --offload-predictor direct`, `--prefill-chunk-size 2048` (or 4096, change 5), `--speculative-method mtp --mtp-draft-tokens 5`, `--autotune-effort` default (`speed`) or off (`quality`, change 8), 4 sessions (optionally `--scheduler-checkpoint-extra-work-fraction 0`, README "Follow-up turns"), `--pool-vram-memory` 12G (`quality`) or 14G (`speed`), `--pool-ram-memory 17G`. The n-gram table stays on disk with Flare's default 4 GiB row cache.

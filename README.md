@@ -57,8 +57,9 @@ Same experts, same activations. They differ in the dense projections (attention,
 | GPU memory loaded | 23.7 GiB | 23.7 GiB |
 | KL to BF16, prose / code | 0.049 / 0.042 | 0.059 / 0.082 |
 | Top-1 agreement, prose / code | 92.1% / 96.6% | 91.2% / 95.8% |
-| Decode, 1 session | 94 tok/s | 120 tok/s |
-| Decode, 4 sessions, aggregate | 175 tok/s | 203 tok/s |
+| Kernel search at export | off | on |
+| Decode, 1 session | 94 tok/s | 126 tok/s |
+| Decode, 4 sessions, aggregate | 175 tok/s | 209 tok/s |
 
 Use `quality` for code. MXFP8 dense projections cost little on prose and about twice the divergence on code.
 
@@ -66,16 +67,16 @@ Use `quality` for code. MXFP8 dense projections cost little on prose and about t
 
 ### Speed
 
-Sampled decoding with the model card's settings, 384 new tokens, 3 repetitions per cell (median), cells with a thermal or adapter event retaken. "Cold" means nothing of the prompt is cached. One server start per column.
+Sampled decoding with the model card's settings, 384 new tokens, 3 repetitions per cell (median), cells with a thermal or adapter event retaken. "Cold" means nothing of the prompt is cached. One server start per column, except `speed`: medians of three starts of the export with the kernel search it now runs (below).
 
 | | `quality` | `speed` | Flare upstream (W4A4) | SGLang | llama.cpp |
 |---|---|---|---|---|---|
-| Short prompt, 1 session, tok/s | 94 | 120 | 117 | 83 | 99-102 |
-| Short prompt, 4 sessions, aggregate tok/s | 175 | 203 | 224 | 182 | 196-204 |
-| 30k prompt, 1 session: cold TTFT / decode | 9.8 s / 98 | 8.2 s / 122 | 6.7 s / 117 | 9.1 s / 92 | 10.2-13.9 s / 75-92 |
-| 30k prompt, 4 sessions: cold TTFT / aggregate | 39.1 s / 31 | 33.0 s / 38 | 27.3 s / 45 | 23.6 s / 35 | - |
-| 120k prompt: cold TTFT / decode | 40.9 s / 97 | 34.2 s / 118 | 28.4 s / 115 | 37.2 s / 93 | 44-63 s / 41-64 |
-| Later turn of a conversation, TTFT | 0.64 / 0.52 s | 0.63 / 0.53 s | 0.57 / 0.45 s | 0.33 / 0.26 s | 0.8-1.4 s |
+| Short prompt, 1 session, tok/s | 94 | 126 | 117 | 83 | 99-102 |
+| Short prompt, 4 sessions, aggregate tok/s | 175 | 209 | 224 | 182 | 196-204 |
+| 30k prompt, 1 session: cold TTFT / decode | 9.8 s / 98 | 8.1 s / 128 | 6.7 s / 117 | 9.1 s / 92 | 10.2-13.9 s / 75-92 |
+| 30k prompt, 4 sessions: cold TTFT / aggregate | 39.1 s / 31 | 33.2 s / 39 | 27.3 s / 45 | 23.6 s / 35 | - |
+| 120k prompt: cold TTFT / decode | 40.9 s / 97 | 34.1 s / 123 | 28.4 s / 115 | 37.2 s / 93 | 44-63 s / 41-64 |
+| Later turn of a conversation, TTFT | 0.64 / 0.52 s | 0.63 / 0.52 s | 0.57 / 0.45 s | 0.33 / 0.26 s | 0.8-1.4 s |
 
 "Flare upstream" is the same build serving the W4A4 checkpoint, which was all that tiered offload accepted when these columns were measured. SGLang ran the same experts as W4A16 with MXFP8 dense, 176 of 256 experts per layer on the GPU, and one unmerged upstream fix (NEGATIVE.md). llama.cpp ran the GGUF the experts come from, everything on the GPU. vLLM did not fit at 128k.
 
@@ -96,7 +97,7 @@ The tables above were measured at earlier pins (engine `9ae01a6d`, FlashInfer `6
 
 ### Check of this recipe
 
-At the current pins, which are unmodified upstream, the engine was built, both cores exported and both variants measured from the scripts in this repository, one server start each (`bench.sh` with the 1,116-position panel and the full probe):
+At the current pins, which are unmodified upstream, the engine was built, both cores exported without kernel search and both variants measured from the scripts in this repository, one server start each (`bench.sh` with the 1,116-position panel and the full probe):
 
 | | `quality` | `speed` |
 |---|---|---|
@@ -155,6 +156,26 @@ The paired difference in KL per position is 0.000 +- 0.001 on prose and -0.001 +
 
 It is a trade, so it is not the default: follow-up turns answer sooner, and four short sessions at once lose about 3% of their throughput (lower in all three pairs). The follow-up probe replays the visible answer of the previous turn, not hidden reasoning. Use it for chat-like work with few sessions.
 
+### Kernel search at export: on for `speed`, opt-in for `quality`
+
+With `--autotune-effort default` the export times candidate kernels on your GPU instead of taking the first valid one. `export.sh speed` does it. `AUTOTUNE=default ./export.sh quality` turns it on for `quality`, and `AUTOTUNE=off ./export.sh speed` turns it off. Against exports without the search, on the same binary and checkpoints, three alternating server starts per setting (medians):
+
+| | `quality` | `quality`, searched | `speed`, no search | `speed` |
+|---|---|---|---|---|
+| Short prompt, 1 session, tok/s | 95.2 | 98.6 | 120.4 | 125.9 |
+| Short prompt, 2 sessions, aggregate tok/s | 119.0 | 138.5 | 150.1 | 160.1 |
+| Short prompt, 4 sessions, aggregate tok/s | 180.5 | 183.1 | 211.0 | 209.3 |
+| 30k prompt, 1 session: cold TTFT / decode | 9.75 s / 98.6 | 10.02 s / 102.5 | 8.13 s / 120.8 | 8.12 s / 127.9 |
+| 30k prompt, 4 sessions: cold TTFT, median / slowest | 39.1 / 42.2 s | 40.3 / 43.0 s | 33.2 / 35.4 s | 33.2 / 34.9 s |
+| 120k prompt: cold TTFT / decode | 40.8 s / 92.8 | 41.6 s / 99.2 | 34.0 s / 117.2 | 34.1 s / 123.2 |
+| Later turn TTFT, 4 sessions | 0.73 / 0.49 s | 0.69 / 0.50 s | 0.65 / 0.46 s | 0.63 / 0.52 s |
+| Prose KL / code KL | 0.0481 / 0.0422 | 0.0492 / 0.0426 | 0.0596 / 0.0745 | 0.0593 / 0.0636 |
+| Export time | 17 min | 47 min | 17 min | 45 min |
+
+The paired difference in KL per position is +0.001 +- 0.001 on prose and 0.000 +- 0.003 on code for `quality` (three starts per setting; an earlier series of six starts on another pair of exports gave -0.001 +- 0.001 and 0.000 +- 0.002), and 0.000 +- 0.002 on prose and -0.011 +- 0.007 on code for `speed` (six starts per setting): no change.
+
+The search buys decode speed with one or two sessions (higher in all three pairs of each of those rows, on both variants) and nothing with four. On `quality` it costs long prompts: the first token of the 120k prompt and of the one-session 30k prompt came later in all three pairs, as in the earlier series. On `speed` long prompts did not move; the third turn of a four-session conversation came 0.01 to 0.06 s later in the three pairs. So `speed` searches by default and `quality` does not. What the search picks depends on the GPU, so measure on yours.
+
 ## Reproduce
 
 Needs git, uv, a Rust toolchain, the CUDA toolkit, about 60 GB of disk for the engine state and 35 GB per checkpoint.
@@ -165,7 +186,7 @@ Needs git, uv, a Rust toolchain, the CUDA toolkit, about 60 GB of disk for the e
 # 2. Checkpoints, into the directory names export.sh expects (or make them yourself: quant/README.md)
 hf download Avifenesh/Qwen4-35B-A3B-NVFP4-Flare --local-dir ~/.local/share/qwen4-flare/qwen4-35b-a3b-nvfp4-w4a16-bf16dense
 hf download Avifenesh/Qwen4-35B-A3B-NVFP4-MXFP8-Flare --local-dir ~/.local/share/qwen4-flare/qwen4-35b-a3b-nvfp4-w4a16
-# 3. Export (20 to 40 minutes each, once; PREFILL_CHUNK=4096 is the opt-in described above)
+# 3. Export, once: quality about 20 minutes, speed about 45 with its kernel search (PREFILL_CHUNK=4096 is the opt-in described above)
 ./export.sh quality
 ./export.sh speed
 # 4. Serve on 127.0.0.1:30000, OpenAI and Anthropic APIs, model name qwen4

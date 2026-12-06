@@ -19,11 +19,12 @@ STATE=$QWEN4_FLARE_HOME/state            # config.toml, signing key, trust store
 
 # Two checkpoints with the same NVFP4 experts and 16-bit expert activations. They differ in the dense projections:
 #   quality  BF16 dense    closest to the BF16 model on prose and code; 12 GiB of experts on the GPU
-#   speed    MXFP8 dense   about 25% faster decode; further from BF16 on code; 14 GiB of experts on the GPU
+#   speed    MXFP8 dense   about 30% faster decode; further from BF16 on code; 14 GiB of experts on the GPU
+# The export searches kernels on the GPU for speed only: on quality the search slows long prompts (README).
 variant() {
     case ${1:-quality} in
-        quality) CHECKPOINT=$QWEN4_FLARE_HOME/qwen4-35b-a3b-nvfp4-w4a16-bf16dense; POOL_VRAM=12G;;
-        speed) CHECKPOINT=$QWEN4_FLARE_HOME/qwen4-35b-a3b-nvfp4-w4a16; POOL_VRAM=14G;;
+        quality) CHECKPOINT=$QWEN4_FLARE_HOME/qwen4-35b-a3b-nvfp4-w4a16-bf16dense; POOL_VRAM=12G; AUTOTUNE_EFFORT=off;;
+        speed) CHECKPOINT=$QWEN4_FLARE_HOME/qwen4-35b-a3b-nvfp4-w4a16; POOL_VRAM=14G; AUTOTUNE_EFFORT=default;;
         *) echo "variant: quality or speed" >&2; return 64;;
     esac
     CORE_NAME=$(basename "$CHECKPOINT")   # the core cache names a core after its checkpoint directory
